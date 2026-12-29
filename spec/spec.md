@@ -244,15 +244,36 @@ Batches are not supported.
 }
 ```
 
+A request ****MUST**** be a JSON object. A server ****MUST**** reject a
+non-object JSON payload (such as an array, string, number, boolean, or `null`)
+with `-50400` (`BadRequest`, HTTP `400`).
+
 - `jsonrpc` — ****MUST**** be `"2.0"`.
-- `id` — a string, a number, or `null`. A client ****SHOULD**** use a fresh UUID for each request.
-- `method` — one of the [methods](#methods) below.
-- `params` — the method's parameters.
-- `subscription` — `{ "id": "<subscription ID>" }`. Present on the three subscription methods only. The ID is chosen by the client and names the subscription on its connection.
+- `id` — ****OPTIONAL****. When present, ****MUST**** be a string or a finite
+  IEEE 754 binary64 number (see [[spec:RFC8259]] §6). A client ****SHOULD****
+  use a string (such as a fresh UUID) for exact correlation. A server
+  ****MUST**** reject `id: null`, a number outside the finite IEEE 754
+  binary64 range, or any other type with `-32600` (`InvalidRequest`, response
+  `id: null`, HTTP `400`). When `id` is omitted, the server generates a
+  response `id`.
+- `method` — ****MUST**** be a string naming one of the [methods](#methods)
+  below. A non-string `method` is rejected with `-32600` (HTTP `400`); an
+  unknown method name is rejected with `-32601` (HTTP `400`).
+- `params` — the method's parameters. For `dwn.processMessage` and
+  `dwn.applyReplicatedMessage`, `params` ****MUST**** be a JSON object with a
+  string `target` and a JSON object `message` containing a JSON object
+  `descriptor`; otherwise the server ****MUST**** reject the request with
+  `-32602` (`InvalidParams`, HTTP `400`).
+- `subscription` — `{ "id": "<subscription ID>" }`. Present on the three
+  subscription methods only. The ID is chosen by the client and names the
+  subscription on its connection.
 
 ### Responses
 
-A response carries the `id` of its request, and either `result` or `error`.
+A response carries the `id` of its request (including on error responses such
+as quota rejections), and either `result` or `error`. When a request had an
+invalid or `null` `id`, the error response carries `id: null`; when no request
+could be parsed, the server chooses an `id`.
 
 ```json
 {
@@ -286,20 +307,29 @@ verdict is the `status` inside `result.reply`. A reply with status `401`,
 
 | Code | Name | Sent when |
 |---|---|---|
-| `-32600` | `InvalidRequest` | A subscription method is attempted over HTTP; `subscription` is missing on `rpc.subscribe.dwn.processMessage` or `rpc.subscribe.close`; or the tenant is over its quota (see below) |
+| `-32600` | `InvalidRequest` | Invalid `id` or non-string `method`; `rpc.subscribe.*` or `rpc.ack` over HTTP; missing `subscription` on `rpc.subscribe.*` (or a `Subscribe` message); tenant quota exceeded; or non-retryable write-policy rejection |
 | `-32601` | `MethodNotFound` | The method is unknown |
-| `-32602` | `InvalidParams` | The parameters are missing or invalid (including a missing `subscription` or invalid `cursor` on `rpc.ack`); a subscription ID is already in use, or is unknown on `rpc.subscribe.close`; or the request is not allowed on this transport |
-| `-32603` | `InternalError` | The server failed unexpectedly |
-| `-50400` | `BadRequest` | The HTTP framing is malformed, or a WebSocket frame is empty or not valid JSON |
+| `-32602` | `InvalidParams` | Missing or invalid `params` (see [Requests](#requests) and [Methods](#methods)), missing `subscription` or invalid `cursor` on `rpc.ack`, an ID already in use when opening a subscription, an unknown ID when closing one, a method disallowed on this transport, or inbound `descriptor.dataSize` exceeding `maxFileSize` |
+| `-32603` | `InternalError` | The server failed unexpectedly, or a server write policy rejects a mutating message as retryable |
+| `-50400` | `BadRequest` | The HTTP framing is malformed, the JSON-RPC envelope is not a JSON object, or a WebSocket frame is empty or not valid JSON |
+| `-50401` | `Unauthorized` | A server write policy denies authorization for a mutating message (distinct from a node-level `401` inside `result.reply`) |
 | `-50403` | `Forbidden` | The caller may not use an option reserved for local callers |
-| `-50429` | `TooManyRequests` | The tenant's rate limit is exceeded. `data.retryAfterSec` says when to retry |
-| `-32700`, `-50401`, `-50409` | `ParseError`, `Unauthorized`, `Conflict` | Reserved. The reference server does not send them |
+| `-50429` | `TooManyRequests` | The tenant's rate limit (or a write-policy rate limit) is exceeded. `data.retryAfterSec` (when present) says when to retry |
+| `-32700`, `-50409` | `ParseError`, `Conflict` | Reserved |
 | `-32300` | `TransportError` | Never sent. A client reports it locally when a connection is lost with requests outstanding |
 
 **Quota.** A server that limits how many messages or bytes a tenant may store
-refuses a write over the limit with `-32600`, with `data.code` set to
-`TenantMessageQuotaExceeded` or `TenantStorageQuotaExceeded`. The same code
-appears at the start of `message`.
+refuses a write over the limit with `-32600`, echoing the request's `id`, with
+`data.code` set to `TenantMessageQuotaExceeded` or
+`TenantStorageQuotaExceeded`. The same code appears at the start of `message`.
+
+**Write policy.** A server ****MAY**** enforce admission or write policies on
+mutating messages (`RecordsWrite`, `RecordsDelete`, `ModulesConfigure`) before
+reading record data streams or passing the message to the node. A rejection
+echoes the request's `id`, carries a machine-readable `data.code`, and maps to
+a JSON-RPC error code and HTTP status: `401` with `-50401`, `429` with
+`-50429`, `5xx` (or a retryable policy denial) with `-32603`, or another
+non-retryable `4xx` (such as `403`) with `-32600`.
 
 **Retrying.** A client treats `-32600`, `-32602`, `-50400`, `-50401`,
 `-50403`, and `-50409` as final: repeating the request will not help. A quota
@@ -317,8 +347,8 @@ a schedule (see the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)).
 | `rpc.ack` | No | Yes | Acknowledge subscription messages |
 | `rpc.ping` | Yes | Yes | Check that a connection is alive |
 
-A server ****MUST**** answer a subscription method sent over HTTP with
-`-32600`.
+A server ****MUST**** answer a subscription method (`rpc.subscribe.*`) or
+`rpc.ack` sent over HTTP with `-32600` (HTTP `400`).
 
 #### `dwn.processMessage`
 
@@ -422,7 +452,7 @@ when a node reports each, are defined by the
 
 - `target` — ****REQUIRED****. The tenant's DID.
 - `message` — ****REQUIRED****. The DWN message. It ****MUST NOT**** contain `encodedData`.
-- `encodedData` — ****OPTIONAL****. The record's data as unpadded base64url, for a caller that cannot send a body, which is to say over WebSocket. Its decoded length ****MUST**** equal `descriptor.dataSize` and ****MUST NOT**** exceed the server's `maxFileSize`. Over HTTP the data normally travels in the body instead; if a request has both, the server uses `encodedData`.
+- `encodedData` — ****OPTIONAL****. The record's data as unpadded base64url (an empty string `""` supplies `0` bytes), for a caller that cannot send a body stream, such as over WebSocket. Its decoded length ****MUST**** equal `descriptor.dataSize` and ****MUST NOT**** exceed the server's `maxFileSize`. Over HTTP the data normally travels in the body stream instead; if a request supplies both, the server uses `encodedData`. Omitting both `encodedData` and a body stream supplies no data.
 - `ancestryOnly` — ****OPTIONAL****. If present it ****MUST**** be `true`. It states that the caller is deliberately sending an initial `RecordsWrite` without its data, so that the node can validate the record's descendants. The message ****MUST**** then be an initial `RecordsWrite`, and no data (`encodedData` or HTTP body stream) may accompany it.
 - `includeMaterializationConfirmation` — ****OPTIONAL****. `true` asks the node to report whether it holds the record's data. Because the answer reveals what the node stores, a server ****MUST**** accept `true` only over HTTP, and only from a caller authenticated under the [Local Node Profile](#local-node-profile). `false` has no effect.
 
@@ -479,7 +509,7 @@ Acknowledges messages received on a subscription. See
 [Flow Control](#flow-control).
 
 - **Parameters:** `{ "cursor": <progress token> }`, the `cursor` of the last message being acknowledged.
-- **`subscription`:** `{ "id": "<subscription ID>" }`. A missing `subscription` or an invalid `cursor` is answered with `-32602`.
+- **`subscription`:** `{ "id": "<subscription ID>" }`. A missing `subscription` or an invalid `cursor` is answered with `-32602`. If the acknowledgement is otherwise valid but the subscription ID is unknown, the server ignores the acknowledgement and returns the normal success response.
 - **Result:** `{ "reply": { "status": 200, "detail": "OK" } }` (`status` is the number `200`). If the request had no `id`, the server answers with one of its own.
 
 #### `rpc.ping`
@@ -513,31 +543,39 @@ The body has three parts:
 +--------+---------------------+----------------------------+------------------+
 ```
 
-- **Flags.** `0x00` means **no record data stream accompanies the request** (`dataStream` is absent). `0x01` means **a record data stream follows the envelope**. Any other value is invalid.
+- **Flags.** `0x00` means **no body stream accompanies the request**. `0x01`
+  means **a body stream follows the envelope**. Any other value is invalid.
 - **Envelope length.** The length of the envelope in bytes, as an unsigned
   32-bit big-endian integer. It ****MUST**** be at least 1 and at most
   1,048,576 (1 MiB).
-- **Envelope.** The JSON-RPC request, as JSON in UTF-8.
-- **Data.** Present when and only when flags is `0x01`: the raw bytes of the
-  record's data, running to the end of the body. Its length is not stated in
-  the frame; it is `descriptor.dataSize` of the message (`0` trailing bytes
-  when `descriptor.dataSize` is `0`).
+- **Envelope.** The JSON-RPC request, as a JSON object in UTF-8.
+- **Data.** Present when and only when flags is `0x01`: raw body bytes to the
+  end of the body (`descriptor.dataSize` bytes for a `RecordsWrite`). To write
+  a complete `0`-byte record on `dwn.processMessage`, a client ****MUST****
+  send flags `0x01` followed by `0` bytes.
 
 ::: warning Zero-Byte Records (`dataSize: 0`) vs. Dataless Initial Writes
-To write a complete `0`-byte record (`202 Accepted`), a client ****MUST****
-send flags `0x01` followed by `0` bytes of data. Sending an initial
-`RecordsWrite` with flags `0x00` omits the data stream (`dataStream` absent),
-which the node stores as an incomplete ancestry-only skeleton (`204 No
-Content`, `isLatestBaseState: false`) even when `descriptor.dataSize` is `0`.
+Sending an initial `RecordsWrite` without record data (flags `0x00`, and no
+`params.encodedData` on `dwn.applyReplicatedMessage`) causes the node to store
+an incomplete ancestry-only skeleton (`isLatestBaseState: false`) even when
+`descriptor.dataSize` is `0`. For a newly accepted write, `dwn.processMessage`
+returns DWN status `204`, and `dwn.applyReplicatedMessage` returns
+`kind: "Applied"` with `ancestryOnly: true`.
 :::
 
-With flags `0x00` a client ****MUST NOT**** send anything after the envelope.
-A server stops reading at the end of the envelope, and ****MAY**** reject a
-body in which more bytes follow.
+With flags `0x00`, a client ****MUST NOT**** send bytes after the envelope. A
+server stops reading at the end of the envelope and ****MAY**** reject
+trailing bytes already buffered with HTTP `400` and JSON-RPC error `-50400`.
 
-A server answers a body that breaks any of these rules, including an envelope
-that is not valid UTF-8 or not valid JSON, with HTTP `400` and JSON-RPC error
-`-50400`.
+For an otherwise valid new `RecordsWrite`, framing errors, declared-size
+rejections, and stream overruns map as follows:
+
+| Condition | HTTP | Response |
+|---|---|---|
+| Invalid flag, envelope length, UTF-8, JSON, or non-object envelope | `400` | `error.code = -50400` |
+| Data supplied and `descriptor.dataSize` exceeds `maxFileSize` | `400` | `error.code = -32602` |
+| Stream exceeds `descriptor.dataSize` during `dwn.processMessage` | `200` | `result.reply.status.code = 400` |
+| Stream exceeds `descriptor.dataSize` during `dwn.applyReplicatedMessage` | `200` | `result.result.kind = "Invalid"` |
 
 ::: example A `RecordsWrite` with Its Data
 ```http
@@ -555,7 +593,7 @@ Content-Type: application/vnd.enbox.dwn-rpc
 `RecordsRead`, or a `MessagesRead` of a record with data):
 
 - the response body is the data, with `Content-Type: application/octet-stream`; and
-- the JSON-RPC response is in the `dwn-response` header, as ASCII-safe JSON (escaping any character `>= U+0080` as `\uXXXX` per [[spec:RFC8259]] so the header value contains only printable ASCII), without the data.
+- the JSON-RPC response is in the `dwn-response` header, as ASCII-safe JSON (escaping every character outside printable ASCII `0x20`–`0x7E` as `\uXXXX` per [[spec:RFC8259]]), without the data.
 
 ::: example A `RecordsRead` Response
 ```http
@@ -575,17 +613,16 @@ dwn-response: {"jsonrpc":"2.0","id":"abc-789","result":{"reply":{"status":{"code
 | HTTP status | When | Body |
 |---|---|---|
 | `200` | The server produced a JSON-RPC success, whatever status the node's reply carries | As above |
-| `400` | The framing or the envelope is malformed | JSON-RPC error `-50400` |
-| `429` | The tenant's rate limit is exceeded | JSON-RPC error `-50429`, with a `Retry-After` header |
+| `400` | Malformed framing or non-object envelope (`-50400`), or client-side JSON-RPC request/method/parameter errors (`-32600` other than quota/policy, `-32601`, `-32602`) | The JSON-RPC error response |
+| `429` | The tenant's rate limit (or a write-policy rate limit) is exceeded | JSON-RPC error `-50429`, with a `Retry-After` header |
 | `429` | The caller's own rate limit, by IP address, is exceeded | `{"error":"Rate limit exceeded"}`, with a `Retry-After` header |
-| `500` | Any other JSON-RPC error | The JSON-RPC error response |
-| `401`, `403` | Only under the [Local Node Profile](#local-node-profile) | See there |
+| `401`, `403` | [Local Node Profile](#local-node-profile) auth/host failure, or a write-policy rejection carrying a JSON-RPC error (`-50401` / `-32600`) | Plain error under Local Node Profile, or the JSON-RPC error response |
+| `500` (or policy `4xx`/`5xx`) | Quota rejection (`-32600`), non-local `includeMaterializationConfirmation` (`-50403`), unexpected server error (`-32603`), or another server write-policy rejection | The JSON-RPC error response |
 
-A client therefore checks `429` before assuming a JSON-RPC envelope (because
-per-IP `429` carries plain JSON rather than JSON-RPC), reads the JSON-RPC
-response on `200`, `400`, per-tenant `429`, and `500`, and on JSON-RPC success
-reads the outcome from `result.reply.status` (`dwn.processMessage`),
-`result.result` (`dwn.applyReplicatedMessage`), or `result.ok` (`rpc.ping`).
+Check for plain-JSON `429` (per-IP) and local-node `401`/`403` before parsing
+a JSON-RPC envelope. On JSON-RPC success, read the outcome from
+`result.reply.status` (`dwn.processMessage`), `result.result`
+(`dwn.applyReplicatedMessage`), or `result.ok` (`rpc.ping`).
 
 ### CORS
 
@@ -622,9 +659,9 @@ Each WebSocket message is one JSON-RPC request or response, as JSON text.
 - A server accepts frames up to `ceil(maxFileSize / 3) * 4 + 65,536` bytes:
   room for the largest record it accepts, base64url-encoded, plus the rest of
   the request.
-- A server answers an empty frame, or one that is not valid JSON, with error
-  `-50400` and an `id` of its own choosing, since it could not read the
-  request's.
+- A server answers an empty frame, invalid JSON, or a non-object JSON value
+  with error `-50400` and an `id` of its own choosing, since it could not read
+  the request's.
 
 ### Carrying Subscriptions
 
@@ -882,7 +919,7 @@ GET /:did/read/records/:recordId
 
 | Node's reply | HTTP response |
 |---|---|
-| `200`, with data | `200`. The body is the record's data, with `Content-Type` set to the record's `dataFormat`. The `dwn-response` header holds the `RecordsRead` reply as ASCII-safe JSON |
+| `200`, with data | `200`. The body is the record's data, with `Content-Type` set to the record's `dataFormat`. The `dwn-response` header holds the `RecordsRead` reply as ASCII-safe JSON (see [HTTP Responses](#http-responses)) |
 | `200`, without data | `400`, with an empty body |
 | `401` | `404`, with an empty body |
 | Any other status (including `404`) | That status, with the reply as a JSON body |
@@ -1141,6 +1178,9 @@ or, with a provider's token in place of `proofOfWork`:
 }
 ```
 
+- The request body ****MUST**** be a JSON object and ****MUST NOT**** exceed
+  65,536 bytes (64 KiB). A larger body is refused with `413`; a missing,
+  invalid JSON, or non-object body is refused with `400`.
 - If the request has `providerAuth.registrationToken`, the server uses it and
   ignores `proofOfWork`. A request with neither is refused.
 - When the server has terms of service, the registration ****MUST**** carry
@@ -1152,7 +1192,8 @@ or, with a provider's token in place of `proofOfWork`:
 | Response | Body |
 |---|---|
 | `200` | `{ "success": true }` |
-| `400` | `{ "code": "<error code>", "message": "<error code>: <detail>" }` |
+| `400` | `{ "error": "<detail>" }` for malformed JSON or non-object bodies; `{ "code": "<error code>", "message": "<error code>: <detail>" }` for registration validation errors |
+| `413` | `{ "error": "<detail>" }` when the request body exceeds 65,536 bytes |
 | `500` | `{ "success": false }` |
 
 ## Local Node Profile
@@ -1333,12 +1374,21 @@ on.
 
 ### Sizes
 
-- **A JSON-RPC request over HTTP:** at most 1 MiB, not counting record data.
-- **Record data:** at most the server's `maxFileSize`. Data sent with
-  `dwn.applyReplicatedMessage` is never read past `descriptor.dataSize`.
+- **A JSON-RPC request over HTTP:** at most 1,048,576 bytes (1 MiB) for the
+  framed envelope, not counting record data.
+- **Record data:** at most `maxFileSize`. When inbound data is supplied on
+  `dwn.processMessage` or `dwn.applyReplicatedMessage`, a `RecordsWrite` with
+  `descriptor.dataSize > maxFileSize` ****MUST**** be rejected with `-32602`
+  (HTTP `400`); dataless metadata updates on existing records are exempt.
+  Streamed HTTP data is capped at `min(descriptor.dataSize, maxFileSize)` when
+  `descriptor.dataSize` is a non-negative integer (or `maxFileSize` otherwise);
+  overruns abort the stream and fail as shown in
+  [Request Framing](#request-framing).
+- **A registration request (`POST /registration`):** at most 65,536 bytes
+  (64 KiB); larger bodies return HTTP `413`.
 - **A WebSocket frame:** see [Frames](#frames).
-- **Quota:** a server may also limit how much a tenant stores in total (see
-  [Error Codes](#error-codes)).
+- **Quota:** a server ****MAY**** also limit how much a tenant stores in total
+  (see [Error Codes](#error-codes)).
 
 ## Security Considerations
 
