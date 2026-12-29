@@ -179,10 +179,9 @@ data.
 
 ### Server-Side Forwarding and Record Delivery
 
-A server ****MAY**** pass on messages it has just accepted, so that other
+A server ****MAY**** pass on messages it has just accepted so that other
 servers learn of them sooner than synchronization alone would deliver them.
-The reference server has two such features, both off by default and both
-best-effort. Neither replaces the
+Both mechanisms below are optional and best-effort; neither replaces the
 [DWN Sync Protocol](https://dwn-sync-spec.pages.dev), which is what guarantees
 agreement.
 
@@ -191,25 +190,33 @@ agreement.
    tenant's DID and sends the message, unmodified and with its data, to each
    of the tenant's other endpoints.
 2. **Delivery to participants.** After accepting a `RecordsWrite` at a module
-   path whose rule set has `$delivery: "direct"`, the server works out who
-   takes part in the record: its `recipient`, the holders of the roles its
-   rules name, and the authors or recipients of the ancestors its rules name.
-   It sends the message and its data to each participant's endpoints.
+   path whose rule set has `$delivery: "direct"`, the server determines the
+   participants for the record — its `recipient`, the holders of the roles its
+   rules name, and the authors or recipients of the ancestors its rules name —
+   and sends the message and its data to each participant's endpoints.
    `$delivery: "subscribe"` is accepted in module definitions and has no
-   server behavior.
+   server push behavior.
 
 Both send the original signed message with `dwn.processMessage`, so the
-receiving node validates it exactly as it would from any other sender. A `409`
-reply counts as success. The reference server retries a failed send twice,
-after 1 and 5 seconds, with a 10-second timeout per request; caches the
-endpoints it resolves for 300 seconds; and remembers what it has just sent for
-60 seconds, so that two servers do not pass the same record back and forth.
+receiving node validates it exactly as it would from any other sender. The
+sending server inspects the response:
 
-When it resolves endpoints for these two features, a server is more lenient
-than a client: it considers every service of type `DecentralizedWebNode`
-whatever its `id`, and also accepts endpoints written as objects,
-`{ "url": "<endpoint URL>", "dataRetention": "full" | "cache" }`, trying
-`full` endpoints first.
+- **Accepted:** HTTP `409`, or HTTP `200` carrying DWN reply status `200`,
+  `202`, `204`, or `409`.
+- **Do not retry:** permanent HTTP `4xx`, permanent DWN rejections inside HTTP
+  `200` (such as DWN `401`), or permanent JSON-RPC errors ****SHOULD NOT****
+  be retried; a permanent JSON-RPC error takes precedence over general HTTP
+  `500` retry guidance.
+- **Retryable:** `408`, `429`, `5xx`, network errors, or malformed JSON-RPC
+  responses ****MAY**** be retried.
+
+A server ****SHOULD**** suppress duplicate forwarding or delivery loops for
+recently dispatched messages.
+
+When resolving endpoints for these two features, a server considers every
+service of type `DecentralizedWebNode` regardless of `id`, accepts both bare
+URL strings (treated as `full`) and `{ "url": "<endpoint URL>", "dataRetention": "full" | "cache" }`
+objects, and ****SHOULD**** try `full` endpoints ahead of `cache` endpoints.
 
 A server does not fetch record data it lacks from other endpoints on a
 reader's behalf. A read of a record whose data it does not hold answers `410`.
@@ -903,8 +910,9 @@ about a subscription lives and dies with the connection.
 ## REST Convenience API
 
 A server offers a few `GET` routes for data that anyone may read. Each builds
-an unsigned DWN message and returns what the node answers, so they reach only
-published records and published modules.
+an unsigned DWN message and returns what the node answers, so they reach
+published records, unpublished records readable by `anyone` on point record
+reads, and published modules.
 
 Where a read or module route receives status `401` from the node (for example,
 an unpublished record or an inactive tenant), it answers `404` with an empty
@@ -1028,10 +1036,14 @@ Returns, as JSON, what a client needs to know before it uses a server.
 | `webSocketSupport` | boolean | ****REQUIRED****. Whether the server accepts WebSocket connections |
 | `maxFileSize` | number | ****REQUIRED****. The largest record data the server accepts, in bytes. The reference server's default is 104,857,600 (100 MiB) |
 | `maxInFlight` | number | How many subscription messages may be unacknowledged at once (see [Flow Control](#flow-control)). Absent if the server applies no limit |
-| `registrationRequirements` | string[] | ****REQUIRED****. What a tenant must do to register: any of `proof-of-work-sha256-v0`, `terms-of-service`, and `provider-auth-v0`. Empty if the server is open to all |
+| `registrationRequirements` | string[] | ****REQUIRED****. Required registration methods (`proof-of-work-sha256-v0`, `terms-of-service`, `provider-auth-v0`, or server-defined extensions); empty if open to all |
 | `providerAuth` | object | Present with `provider-auth-v0`: `{ authorizeUrl, tokenUrl, refreshUrl?, managementUrl? }` (see [Provider Authentication](#provider-authentication)) |
 | `localNode` | boolean | `true` for a [[ref:Local Node]] |
 | `localPairing` | object | Present with `localNode`: `{ pairUrl, pollUrlTemplate }` (see [Pairing](#pairing)) |
+
+A server ****MAY**** include additional top-level properties. A client
+****MUST**** verify that the response is a JSON object and ****MUST**** ignore
+unknown properties (or preserve them when forwarding or caching).
 
 The reference client caches this document for 15 minutes.
 
@@ -1062,23 +1074,22 @@ GET /registration/proof-of-work
 
 ```json
 {
-  "challengeNonce": "4c8f1a2b9d0e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a",
-  "maximumAllowedHashValue": "0000ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+  "challengeNonce": "4C8F1A2B9D0E3F4A5B6C7D8E9F0A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5D6E7F8A",
+  "maximumAllowedHashValue": "00ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
 }
 ```
 
-The client searches for a `responseNonce`, 64 hex characters of its own
-choosing, such that
+The client searches for a `responseNonce`, 64 ASCII hexadecimal characters
+(`[0-9a-fA-F]`) of its own choosing, such that
 
 ```
 SHA-256( challengeNonce || responseNonce || registrationData )
 ```
 
 read as a 256-bit unsigned integer, is no greater than
-`maximumAllowedHashValue`. The three inputs are concatenated as text:
-`challengeNonce` and `responseNonce` as the hex strings they are, and
-`registrationData` as the exact JSON text of the `registrationData` object
-that the client will submit.
+`maximumAllowedHashValue`. Concatenate the three inputs verbatim as UTF-8,
+preserving case: `challengeNonce` as returned, `responseNonce` as submitted,
+and the exact compact JSON text of `registrationData`.
 
 Because the hash covers `registrationData`, a solution cannot be reused for
 another DID. It also means the server hashes the JSON as *it* re-serializes
@@ -1153,13 +1164,10 @@ Content-Type: application/json
 
 ```json
 {
-  "registrationData": {
-    "did": "did:example:alice",
-    "termsOfServiceHash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-  },
+  "registrationData": {"did":"did:jwk:eyJjcnYiOiJFZDI1NTE5Iiwia3R5IjoiT0tQIiwieCI6Ii1nLThSZkhZMjRfUk8zc01MQUFNdFlNeUxXdFJqT0tSbWJtRmNtTmREV00iLCJraWQiOiJMS3BzMVp6V09QektCRnAxOUpIWWs1ZUp3VV9BOHJmazk3ODBVNFFGMWRzIn0","termsOfServiceHash":"722586e8c3ed9581b9446e1bbf8a21d7991fd18ec93889dab47957271422ac1b"},
   "proofOfWork": {
-    "challengeNonce": "4c8f1a2b9d0e3f4a5b6c7d8e9f0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a",
-    "responseNonce": "000000000000000000000000000000000000000000000000000000000001a4f9"
+    "challengeNonce": "4C8F1A2B9D0E3F4A5B6C7D8E9F0A1B2C3D4E5F6A7B8C9D0E1F2A3B4C5D6E7F8A",
+    "responseNonce": "000000000000000000000000000000000000000000000000000000000000019D"
   }
 }
 ```
@@ -1398,13 +1406,30 @@ on.
 - **The transport is not trusted.** A node verifies every message it is
   given: its signatures, its CIDs, and its authority. Nothing in this
   specification lets a caller skip that, and a server gains no authority over
-  a tenant's data by carrying it. Likewise, before trusting a reply read
-  directly from a remote server without admitting it into a local node, a
-  client ****SHOULD**** verify the returned JWS signatures, confirm that
-  immutable properties match `initialWrite`, confirm that returned entries
-  satisfy the requested filters (including `published: true` on anonymous
-  requests), and verify `dataCid` and `dataSize` over any inline `encodedData`
-  or streamed record bytes.
+  a tenant's data by carrying it. Before trusting a reply read directly from a
+  remote server without admitting it into a local node, a client ****SHOULD****
+  verify the returned JWS signatures, confirm that immutable properties match
+  `initialWrite`, confirm that returned entries satisfy the requested filters,
+  verify `dataCid` and `dataSize` over any inline `encodedData` or streamed
+  bytes, and verify the applicable anonymous access rule:
+  - ordinary anonymous queries and subscriptions: entries carry `published: true`;
+  - ordinary anonymous point `RecordsRead`: the record carries `published: true`
+    or is permitted by an explicit `anyone` `read` rule in its module
+    definition (such as a permission revocation);
+  - scoped `publicAudience: true` responses: follow the reader verification
+    procedure in the [DWN specification](https://dwn-spec.pages.dev#scoped-public-audience-serving).
+- **Registration and DID control.** Tenant registration methods
+  (`proof-of-work-sha256-v0` and `provider-auth-v0`) gate hosting permission
+  and deter abuse; neither proves cryptographic control of
+  `registrationData.did`. Authority over a tenant's data comes solely from
+  DWN message signatures.
+- **Outbound delivery SSRF.** A public server that enables forwarding or
+  `$delivery: "direct"` ****SHOULD**** validate resolved DID-document endpoint
+  URLs (for example, disallowing loopback, private, and link-local addresses)
+  before making outbound requests.
+- **Local callback URLs.** A desktop handler for `dwn://connect`
+  ****SHOULD**** validate the `callback` URL (for example, requiring `https:`
+  or a loopback `http:` origin) before redirecting with the local endpoint.
 - **Parsing.** The `dwn-response` header carries JSON from a server, and REST
   query parameters carry property paths from a caller. Both are untrusted
   input. A server ****MUST**** ignore query parameters whose path contains
