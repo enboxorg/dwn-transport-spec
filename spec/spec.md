@@ -105,8 +105,8 @@ programs on the device where it is listening.
 | A client wants to | It uses |
 |---|---|
 | Find a DID's servers | The DID document's `DecentralizedWebNode` service ([Service Endpoint Discovery](#service-endpoint-discovery)) |
-| Send a DWN message and get the reply | `dwn.processMessage` over HTTP, or over WebSocket for non-`RecordsWrite` messages without streamed data |
-| Write or read record data | `dwn.processMessage` over HTTP; the data travels in the body |
+| Send a DWN message and get the reply | `dwn.processMessage` over HTTP, or over WebSocket for non-`RecordsWrite` messages without streamed data (including inline `RecordsRead`) |
+| Write or read record data of any size | `dwn.processMessage` over HTTP; the data travels in the body |
 | Deliver a message during synchronization | `dwn.applyReplicatedMessage` |
 | Follow changes as they happen | `rpc.subscribe.dwn.processMessage` over WebSocket |
 | Read public data with a plain `GET` | The [REST Convenience API](#rest-convenience-api) |
@@ -327,19 +327,52 @@ Processes one DWN message at the tenant's node.
 - **Parameters:** `target`, the tenant's DID; and `message`, the DWN message.
 - **Result:** `{ "reply": <the node's reply> }`.
 
-Record data never travels inside this method's JSON:
+Record data handling depends on the method and transport:
 
-- The data of a `RecordsWrite` is sent in the HTTP request body (see
-  [Request Framing](#request-framing)). A server ****MUST**** therefore reject
-  every `RecordsWrite` sent with this method over WebSocket, with `-32602`.
-- The data of a `RecordsRead` or `MessagesRead` reply is sent in the HTTP
-  response body (see [HTTP Responses](#http-responses)), even when the record
-  is small enough to be stored inline. Over WebSocket the reply always arrives
-  without its data, so a client ****SHOULD**** send reads over HTTP.
+- **`RecordsWrite`:** Record bytes travel in the HTTP request body (see
+  [Request Framing](#request-framing)). A server ****MUST**** reject every
+  `RecordsWrite` sent with `dwn.processMessage` over WebSocket with `-32602`.
+- **`RecordsRead`:** For an authorized live record, a server ****MUST****
+  return the first matching reply shape below (codes are DWN statuses; the
+  inline threshold is defined in the
+  [DWN specification](https://dwn-spec.pages.dev)):
 
-Inline `encodedData` (at most 30,000 bytes) appears only in query,
-subscription, and replication-support replies, which travel inside the JSON
-reply itself and are unaffected.
+  | Request | Observable reply |
+  |---|---|
+  | `includeReplicationSupport: true` (HTTP or WebSocket) | JSON reply with `entry` metadata and `support`, omitting `entry.encodedData` and `entry.data` (see the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)) |
+  | HTTP | `200` with record bytes in the HTTP response body (see [HTTP Responses](#http-responses)), or `410` if the server does not hold the bytes |
+  | WebSocket (inline bytes available) | `200` JSON reply with `entry.recordsWrite` (no nested `encodedData`), `entry.initialWrite` if updated, and unpadded base64url `entry.encodedData` (no `entry.data`) |
+  | WebSocket (no inline bytes) | `200` JSON reply with `entry.recordsWrite` (`entry.initialWrite` if updated), omitting `entry.encodedData` and `entry.data` (not `410`) |
+
+  If an ordinary WebSocket read (without `includeReplicationSupport: true`)
+  returns DWN `200` with a live record and no `entry.encodedData`, a client
+  needing the bytes ****SHOULD**** retry over HTTP (an empty string `""` is a
+  complete zero-byte payload). To obtain record bytes after a
+  replication-support request, issue a separate ordinary read.
+- **`MessagesRead`:** Over HTTP, record bytes (when present) travel in the HTTP
+  response body. Over WebSocket, `MessagesRead` replies omit record bytes, so a
+  client that needs them ****SHOULD**** use HTTP.
+
+::: example WebSocket `RecordsRead` Reply with Inline Data
+```json
+{
+  "jsonrpc": "2.0",
+  "id": "req-read-1",
+  "result": {
+    "reply": {
+      "status": { "code": 200, "detail": "OK" },
+      "entry": {
+        "recordsWrite": { "...": "..." },
+        "encodedData": "SGVsbG8sIHdvcmxkIQ"
+      }
+    }
+  }
+}
+```
+:::
+
+Inline `encodedData` in query and subscription replies travels inside the JSON
+reply itself on both transports.
 
 #### `dwn.applyReplicatedMessage`
 
@@ -573,8 +606,8 @@ and answers `OPTIONS` with `204`. A [[ref:Local Node]] is stricter; see
 
 A WebSocket connection carries the same JSON-RPC messages. It exists for
 [[ref:Subscriptions]], which need the server to send messages of its own
-accord. A client may also use an open connection for small requests that
-carry no data stream.
+accord. A client ****MAY**** also send non-streaming requests and `RecordsRead`
+requests on an open connection (see [`dwn.processMessage`](#dwnprocessmessage)).
 
 ### Connecting
 
@@ -1349,14 +1382,14 @@ a starting point for other clients.
   as final (see [Error Codes](#error-codes)) is not retried, and neither is a
   request whose body is a stream that cannot be sent twice.
 - **Choosing a transport.** Requests go over HTTP by default. When a
-  WebSocket connection to the server is already open, small requests (at most
-  64 KiB of JSON) that do not carry a data stream, request
-  `includeMaterializationConfirmation`, or specify per-request timeout or
-  cancellation overrides are sent over WebSocket instead — including queries,
-  deletes, module operations, and replicated messages whose data is absent or
-  already buffered in memory and sent as `encodedData`. All `RecordsRead` and
-  `MessagesRead` requests, `RecordsWrite` messages sent with
-  `dwn.processMessage`, and streamed payloads always use HTTP.
+  WebSocket connection to the server is already open, small requests that do
+  not carry a data stream or request `includeMaterializationConfirmation` may
+  be sent over WebSocket instead — including queries, deletes, module
+  operations, `RecordsRead` (falling back to HTTP when a `200` reply omits
+  `entry.encodedData` or the socket drops unexpectedly), and replicated
+  messages whose data is absent or already buffered in memory and sent as
+  `encodedData`. `MessagesRead` requests, `RecordsWrite` messages sent with
+  `dwn.processMessage`, and streamed payloads use HTTP.
 
 ## Conformance Test Vectors
 
