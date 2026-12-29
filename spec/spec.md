@@ -40,9 +40,7 @@ It covers:
 
 DWN Transport Protocol is a _DRAFT_ specification under development by
 [Enbox](https://enbox.org). It is a companion to the
-[DWN specification](https://dwn-spec.pages.dev), and describes the
-transport as implemented by the reference implementation,
-[enboxorg/enbox](https://github.com/enboxorg/enbox).
+[DWN specification](https://dwn-spec.pages.dev).
 
 The specification will be updated to incorporate feedback. We encourage
 reviewers to submit
@@ -53,10 +51,6 @@ The key words "****MUST****", "****MUST NOT****", "****REQUIRED****",
 "****SHALL****", "****SHALL NOT****", "****SHOULD****", "****SHOULD NOT****",
 "****RECOMMENDED****", "****MAY****", and "****OPTIONAL****" in this document
 are to be interpreted as described in [[spec:RFC2119]].
-
-Where this document gives a number as what "the reference server" or "the
-reference client" does, the number is a default of the reference
-implementation and not a requirement.
 
 ## Terminology
 
@@ -161,9 +155,8 @@ and `dwn`. Resolving a DID for its endpoints has one of four outcomes:
 - A client normalizes endpoint URLs by removing trailing `/` characters, and
   drops duplicates.
 - Every path in this specification is relative to the normalized endpoint URL.
-  The reference server serves from the root path only, so a deployment that
-  publishes an endpoint with a path prefix has to strip the prefix before
-  requests reach the server.
+  A deployment that publishes an endpoint with a path prefix strips the prefix
+  before routing requests.
 
 ### Several Endpoints
 
@@ -460,7 +453,7 @@ when a node reports each, are defined by the
 - `target` — ****REQUIRED****. The tenant's DID.
 - `message` — ****REQUIRED****. The DWN message. It ****MUST NOT**** contain `encodedData`.
 - `encodedData` — ****OPTIONAL****. The record's data as unpadded base64url (an empty string `""` supplies `0` bytes), for a caller that cannot send a body stream, such as over WebSocket. Its decoded length ****MUST**** equal `descriptor.dataSize` and ****MUST NOT**** exceed the server's `maxFileSize`. Over HTTP the data normally travels in the body stream instead; if a request supplies both, the server uses `encodedData`. Omitting both `encodedData` and a body stream supplies no data.
-- `ancestryOnly` — ****OPTIONAL****. If present it ****MUST**** be `true`. It states that the caller is deliberately sending an initial `RecordsWrite` without its data, so that the node can validate the record's descendants. The message ****MUST**** then be an initial `RecordsWrite`, and no data (`encodedData` or HTTP body stream) may accompany it.
+- `ancestryOnly` — ****OPTIONAL****. If present it ****MUST**** be `true`. It states that the caller is deliberately sending an initial `RecordsWrite` without its data, so that the node can validate the record's descendants. The message ****MUST**** then be an initial `RecordsWrite`, and the caller ****MUST NOT**** supply data (`encodedData` or an HTTP body stream).
 - `includeMaterializationConfirmation` — ****OPTIONAL****. `true` asks the node to report whether it holds the record's data. Because the answer reveals what the node stores, a server ****MUST**** accept `true` only over HTTP, and only from a caller authenticated under the [Local Node Profile](#local-node-profile). `false` has no effect.
 
 A request that breaks these parameter rules (including `message.encodedData`,
@@ -819,13 +812,14 @@ A server limits how many messages a subscription may have outstanding, so
 that a slow client cannot make it buffer without bound.
 
 - At most `maxInFlight` messages may be sent and not yet acknowledged. The
-  server advertises `maxInFlight` in `GET /info`; the reference server's is 32.
-- Further messages wait in a buffer. The reference server holds up to 1000.
-- When the buffer is full, the server stops reading from the feed for that
-  subscription. If no acknowledgement frees space within 30 seconds, it sends
-  an `error` subscription message with code `SubscriptionBufferTimeout` and
-  closes the subscription. If the buffer is overrun regardless, it sends
-  `SubscriptionBufferOverflow` and closes the subscription:
+  server advertises `maxInFlight` in `GET /info`.
+- Further messages wait in a bounded buffer.
+- When the buffer is full, the server pauses reading from the feed for that
+  subscription. If no acknowledgement frees space before the server's
+  deadline, it sends an `error` subscription message with code
+  `SubscriptionBufferTimeout` and closes the subscription. If the buffer is
+  overrun regardless, it sends `SubscriptionBufferOverflow` and closes the
+  subscription:
   ```json
   {
     "jsonrpc": "2.0",
@@ -886,18 +880,17 @@ received:
 
 ### Liveness and Reconnection
 
-- **Server.** A server sends a WebSocket `ping` frame every 30 seconds, and
-  closes a connection that has not answered with `pong` by the next one.
-- **Client.** A client ****SHOULD**** send `rpc.ping` periodically, and treat a
-  missing answer as a dead connection. The reference client pings every 30
-  seconds and waits 10 seconds for the answer. In a browser, it also pings
-  once, with a 5-second wait, whenever the device comes back online or the
-  page becomes visible, so that a connection that died while the device slept
-  is noticed at once.
+- **Server.** A server ****SHOULD**** send periodic WebSocket `ping` frames
+  and close a connection that does not answer with `pong` before the next
+  check.
+- **Client.** A client ****SHOULD**** send `rpc.ping` periodically and treat a
+  missing answer as a dead connection. When a device returns online or an
+  application becomes visible after sleeping, a client ****SHOULD**** probe
+  promptly so a silently dead connection is detected without waiting for the
+  next interval.
 - **Reconnecting.** When a connection is lost, every subscription on it is
-  gone. A client reconnects, and opens its subscriptions again. The reference
-  client waits between attempts with jittered exponential backoff (base 1
-  second, cap 30 seconds), and does not try while the device is offline.
+  gone. A client reconnects with jittered exponential backoff (pausing while
+  explicitly offline) and opens its subscriptions again.
 
 A subscription reopened with the `cursor` of the last message the client
 handled resumes from there. A sync client does not rely on that: it reopens
@@ -996,7 +989,9 @@ path into the query, with `.` between levels:
 
 Every value is passed as a string. Properties that are not strings, such as
 `pagination.limit`, therefore cannot be set this way; a client that needs
-them uses `dwn.processMessage`.
+them uses `dwn.processMessage`. Servers ignore a query parameter if any
+dot-separated segment of its name is `__proto__`, `constructor`, or
+`prototype`.
 
 ::: example Query Records Request
 ```
@@ -1016,9 +1011,9 @@ Returns, as JSON, what a client needs to know before it uses a server.
 
 ```json
 {
-  "server": "@enbox/dwn-server",
-  "version": "0.1.48",
-  "sdkVersion": "0.4.32",
+  "server": "example-dwn-server",
+  "version": "1.0.0",
+  "sdkVersion": "1.0.0",
   "url": "https://dwn.example.com",
   "webSocketSupport": true,
   "maxFileSize": 104857600,
@@ -1034,7 +1029,7 @@ Returns, as JSON, what a client needs to know before it uses a server.
 | `sdkVersion` | string | The version of the DWN implementation it runs |
 | `url` | string | ****REQUIRED****. The server's own base URL |
 | `webSocketSupport` | boolean | ****REQUIRED****. Whether the server accepts WebSocket connections |
-| `maxFileSize` | number | ****REQUIRED****. The largest record data the server accepts, in bytes. The reference server's default is 104,857,600 (100 MiB) |
+| `maxFileSize` | number | ****REQUIRED****. The largest record data the server accepts, in bytes |
 | `maxInFlight` | number | How many subscription messages may be unacknowledged at once (see [Flow Control](#flow-control)). Absent if the server applies no limit |
 | `registrationRequirements` | string[] | ****REQUIRED****. Required registration methods (`proof-of-work-sha256-v0`, `terms-of-service`, `provider-auth-v0`, or server-defined extensions); empty if open to all |
 | `providerAuth` | object | Present with `provider-auth-v0`: `{ authorizeUrl, tokenUrl, refreshUrl?, managementUrl? }` (see [Provider Authentication](#provider-authentication)) |
@@ -1045,7 +1040,7 @@ A server ****MAY**** include additional top-level properties. A client
 ****MUST**** verify that the response is a JSON object and ****MUST**** ignore
 unknown properties (or preserve them when forwarding or caching).
 
-The reference client caches this document for 15 minutes.
+A client ****MAY**** cache this document for a bounded period.
 
 ### `GET /health`
 
@@ -1098,11 +1093,10 @@ whitespace. A client ****MUST**** therefore send and hash `registrationData`
 with compact JSON and no extra whitespace: `{"did":"…","termsOfServiceHash":"…"}`
 when the server advertises `terms-of-service`, or `{"did":"…"}` when it does not.
 
-The server changes `challengeNonce` periodically and accepts the previous one
-for a while. It adjusts `maximumAllowedHashValue` to the rate at which
-solutions arrive. It refuses a `responseNonce` it has seen recently. The
-reference server changes the nonce every 10 minutes, and adjusts the
-difficulty every 10 seconds toward 10 solutions a minute.
+The server rotates `challengeNonce` periodically while continuing to accept at
+least the previous nonce across transitions, adjusts `maximumAllowedHashValue`
+dynamically according to solve rate, and refuses recently reused
+`responseNonce` values.
 
 ### Terms of Service
 
@@ -1149,11 +1143,9 @@ a proof of work. `providerAuth` in `GET /info` gives the provider's URLs.
    via `POST` with `Content-Type: application/json` and body
    `{ "grantType": "refresh_token", "refreshToken": "rt_3a4b5c6d7e8f9a0b1c2d" }`.
 
-How a server checks a `registrationToken` is its own business. The reference
-server can verify it as a JWT, and can also act as a simple provider itself
-for development, at `/provider-auth/authorize`, `/provider-auth/token`, and
-`/provider-auth/refresh`. Its `authorize` route answers with the JSON object
-`{ "code", "state", "redirectUri" }` instead of redirecting.
+Token format and verification are defined by agreement between the server and
+its account provider. A server ****MAY**** also host its own authorization,
+token, and refresh endpoints.
 
 ### Submitting a Registration
 
@@ -1276,9 +1268,9 @@ sets and a page cannot forge.
 
 A request without an `http:` or `https:` `Origin` is refused with `400`. A
 second request from an origin that already has one pending returns the same
-`requestId`. Beyond that, an origin may start at most 5 requests in 60
-seconds; more are refused with `429` and `Retry-After`. A request expires
-after 5 minutes.
+`requestId`. A local node ****MAY**** rate-limit pairing requests per origin
+(refusing excess requests with `429` and `Retry-After`) and expires pending
+requests after a bounded lifetime.
 
 **2. The user decides.** The local node asks the user, in its own interface,
 whether to trust the origin. A local node may be configured with origins it
@@ -1300,7 +1292,7 @@ origin is answered with `404` (and an empty `:requestId` with `400`).
 `POST /local/pair` always says `pending`, even for an origin approved without
 asking, so the application always polls. The `token` is returned **once**, on
 the first poll that finds the request approved; later polls omit it. A
-request that has been decided can still be polled for 5 minutes.
+decided request remains pollable for a bounded retention period.
 
 **4. Check.** An application that already has a token can test it with
 `GET /local/status`, which answers
@@ -1333,14 +1325,15 @@ starts:
 | `capabilities` | string[] | The transports it offers: `http`, `ws` |
 | `localNodeToken` | string | The token for programs on the device |
 
-The file ****MUST**** be readable by the user only. The reference local node
-listens on the first free port of `55500` to `55509`, then `3000`, and issues
-a new `localNodeToken` each time it starts.
+The file ****MUST**** be readable by the user only (for example, POSIX mode
+`0600`). A local node ****SHOULD**** bind the first available port in the
+well-known candidate range `55500`–`55509`, then `3000`, and ****SHOULD****
+generate a fresh `localNodeToken` each time it starts.
 
 **Programs on the device** read the discovery file, and confirm what they
-found by checking that `GET /info` at that endpoint names the server they
-expect (the reference client expects `@enbox/dwn-server`). They reload the
-file once their local cache expires (10 seconds by default) or is cleared.
+found by checking that `GET /info` at that endpoint returns a valid server
+information object with `localNode: true`. They reload the file when their
+local cache expires or is cleared.
 
 **A web application** cannot read the file. At startup it ****MUST NOT****
 go looking for a local node by trying ports, because that makes the browser
@@ -1366,19 +1359,18 @@ message, whether it actually holds the record's data
 [`dwn.applyReplicatedMessage`](#dwnapplyreplicatedmessage)). Only a caller
 authenticated under this profile may ask.
 
-The reference local node accepts record data up to 1 GiB, and has
-[forwarding and delivery](#server-side-forwarding-and-record-delivery) turned
-on.
-
 ## Limits
 
 ### Rate Limits
 
-| Limit | Applies to | Reference default | When exceeded |
-|---|---|---|---|
-| Per IP address | HTTP requests, not WebSocket upgrades | 30 a second, bursts of 50 | HTTP `429`, `Retry-After`, `{"error":"Rate limit exceeded"}` |
-| Per tenant | Messages for one tenant, on either transport | 20 a second, bursts of 50 | JSON-RPC `-50429` with `data.retryAfterSec`; over HTTP also status `429` and `Retry-After` |
-| Per origin | `POST /local/pair` | 5 in 60 seconds | HTTP `429`, `Retry-After` |
+Rate-limit thresholds are server-configurable. When a limit is exceeded, the
+server signals the rejection as follows:
+
+| Limit | Applies to | When exceeded |
+|---|---|---|
+| Per IP address | HTTP requests, not WebSocket upgrades | HTTP `429`, `Retry-After`, `{"error":"Rate limit exceeded"}` |
+| Per tenant | Messages for one tenant, on either transport | JSON-RPC `-50429` with `data.retryAfterSec`; over HTTP also status `429` and `Retry-After` |
+| Per origin | `POST /local/pair` | HTTP `429`, `Retry-After` |
 
 ### Sizes
 
@@ -1432,39 +1424,13 @@ on.
   or a loopback `http:` origin) before redirecting with the local endpoint.
 - **Parsing.** The `dwn-response` header carries JSON from a server, and REST
   query parameters carry property paths from a caller. Both are untrusted
-  input. A server ****MUST**** ignore query parameters whose path contains
-  `__proto__`, `constructor`, or `prototype`.
+  input.
 - **Error detail.** A server ****SHOULD NOT**** reveal internal detail in
   error messages. A client ****SHOULD**** keep tokens out of its logs,
   including a `localNodeToken` in a WebSocket URL.
 - **What an observer sees.** TLS hides the content of messages, but not
   which server a client talks to, when, or how much. Record-level encryption,
   defined in the DWN specification, protects data from the server itself.
-
-## Reference Client Behavior
-
-This section is not normative. It records what the reference client does, as
-a starting point for other clients.
-
-- **Timeouts.** An HTTP request times out after 30 seconds, or 300 seconds
-  for a `dwn.applyReplicatedMessage` whose declared `descriptor.dataSize` is
-  larger than 1 MiB. A WebSocket connection attempt times out after 3 seconds,
-  and a request sent over WebSocket after 30.
-- **Retries.** Over HTTP, network failures and statuses `408`, `429`, `500`,
-  `502`, `503`, and `504` are retried up to 3 times, with jittered
-  exponential backoff (base 500 ms, cap 10 s). A `Retry-After` header is
-  honored up to 10 s. A `500` that carries a JSON-RPC error the client treats
-  as final (see [Error Codes](#error-codes)) is not retried, and neither is a
-  request whose body is a stream that cannot be sent twice.
-- **Choosing a transport.** Requests go over HTTP by default. When a
-  WebSocket connection to the server is already open, small requests that do
-  not carry a data stream or request `includeMaterializationConfirmation` may
-  be sent over WebSocket instead — including queries, deletes, module
-  operations, `RecordsRead` (falling back to HTTP when a `200` reply omits
-  `entry.encodedData` or the socket drops unexpectedly), and replicated
-  messages whose data is absent or already buffered in memory and sent as
-  `encodedData`. `MessagesRead` requests, `RecordsWrite` messages sent with
-  `dwn.processMessage`, and streamed payloads use HTTP.
 
 ## Conformance Test Vectors
 
