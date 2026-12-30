@@ -94,6 +94,9 @@ connections only from that device. See
 ~ The file `~/.enbox/dwn.json`, in which a [[ref:Local Node]] tells other
 programs on the device where it is listening.
 
+[[def:Base64url]]
+~ Unpadded base64url encoding per RFC 4648 §5, without `=` padding.
+
 ## Overview
 
 | A client wants to | It uses |
@@ -935,7 +938,9 @@ Unlike the header of the same name on the JSON-RPC route, this
 GET /:did/read/modules/:module/:modulePath
 ```
 
-- `:module` is the module URI, base64url-encoded.
+- `:module` is the [[ref:base64url]] encoding of the UTF-8 bytes of the
+  normalized module URI. Clients ****MUST**** omit padding; servers ****MAY****
+  accept an otherwise valid padded module segment.
 - `:modulePath` is a module path, and may contain `/`.
 - Query parameters of the form `filter.<property>` add to the filter, as for
   [Query Records](#query-records).
@@ -952,10 +957,13 @@ forwards any other intermediate query status with an empty body.
 GET /:did/read/modules/:module
 ```
 
-`:module` is the module URI, base64url-encoded. Answers `200` with the module's
-`ModulesConfigure` message as JSON, `400` if `:module` is not valid base64url,
-`404` (empty body) if the module is not installed, not published, or the node
-answers `401`, or the node's status with an empty body on other failures.
+`:module` is the [[ref:base64url]] encoding of the UTF-8 bytes of the
+normalized module URI (clients ****MUST**** omit padding; servers ****MAY****
+accept an otherwise valid padded module segment). Answers `200` with the
+module's `ModulesConfigure` message as JSON, `400` if `:module` is not valid
+base64url, `404` (empty body) if the module is not installed, not published, or
+the node answers `401`, or the node's status with an empty body on other
+failures.
 
 ### List Module Definitions
 
@@ -1220,8 +1228,8 @@ A local node reports `localNode: true` in `GET /info`.
 
 ### Authentication
 
-A token is 32 random bytes, base64url-encoded. A server ****MUST**** compare
-tokens in constant time.
+A token is the [[ref:base64url]] encoding of 32 random bytes. A server
+****MUST**** compare tokens in constant time.
 
 A caller presents its token as `Authorization: Bearer <token>`. A browser
 cannot set that header when it opens a WebSocket, so on a WebSocket upgrade
@@ -1344,9 +1352,10 @@ user explicitly asks to connect to a local node, the application may try
 
 **A desktop application** that runs a local node can register the `dwn://`
 URL scheme. Opening `dwn://connect?callback=<encoded URL>` makes it redirect
-the browser to
-`<callback>#<base64url of {"endpoint":"http://127.0.0.1:<port>"}>`. The page
-that receives this ****MUST**** accept the endpoint only if its host is
+the browser to `<callback>#<payload>`, where `<payload>` is the
+[[ref:base64url]] encoding of the UTF-8 JSON bytes
+`{"endpoint":"http://127.0.0.1:<port>"}`. The page that receives this
+****MUST**** accept the endpoint only if its host is
 `127.0.0.1`, `::1`, `localhost`, or a name ending in `.localhost` (note that a
 local node's `Host` check accepts only `localhost`, `::1`, or `127.0.0.0/8`, so
 desktop apps ****SHOULD**** advertise `127.0.0.1`, `::1`, or `localhost`).
