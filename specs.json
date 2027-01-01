@@ -5,7 +5,7 @@
       "spec_directory": "./spec",
       "output_path": "./spec",
       "logo": "images/logo.svg",
-      "logo_link": "https://enbox.org",
+      "logo_link": "https://enbox.id",
       "source": {
         "host": "github",
         "account": "enboxorg",

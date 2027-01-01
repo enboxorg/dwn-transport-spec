@@ -1,6 +1,6 @@
 {
   "suite": "dwn-transport-spec/proof-of-work",
-  "spec": "https://dwn-transport-spec.pages.dev#proof-of-work",
+  "spec": "https://dwn-transport-spec.enbox.id#proof-of-work",
   "description": "Tenant registration Proof-of-Work hash preimage concatenation (UTF-8 text: challengeNonce || responseNonce || compact registrationData JSON) and threshold verification.",
   "termsOfService": {
     "text": "Enbox DWN Terms of Service v1",
