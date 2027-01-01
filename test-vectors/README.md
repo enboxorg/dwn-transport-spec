@@ -1,7 +1,7 @@
 # DWN Transport Protocol Test Vectors
 
 Language-agnostic, deterministic JSON conformance test vectors for the
-[DWN Transport Protocol Specification](https://dwn-transport-spec.pages.dev).
+[DWN Transport Protocol Specification](https://dwn-transport-spec.enbox.id).
 
 ## Files
 

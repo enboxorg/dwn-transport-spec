@@ -1,6 +1,6 @@
 {
   "suite": "dwn-transport-spec/http-framing",
-  "spec": "https://dwn-transport-spec.pages.dev#request-framing",
+  "spec": "https://dwn-transport-spec.enbox.id#request-framing",
   "mediaType": "application/vnd.enbox.dwn-rpc",
   "description": "Binary HTTP request framing vectors (1-byte flags, 4-byte big-endian envelope length, UTF-8 JSON-RPC object envelope, optional trailing body stream) and Content-Type matching. Envelopes are minimal framing fixtures (not complete signed DWN messages) and test body-stream presence and framing only.",
   "contentTypes": [

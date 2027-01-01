@@ -5,7 +5,7 @@ DWN Transport Protocol
 **Specification Status:** Draft
 
 **Latest Draft:**
-  https://dwn-transport-spec.pages.dev
+  https://dwn-transport-spec.enbox.id
 <!-- -->
 
 **Editors:**
@@ -20,7 +20,7 @@ DWN Transport Protocol
 
 ## Abstract
 
-The [Decentralized Web Node (DWN) specification](https://dwn-spec.pages.dev)
+The [Decentralized Web Node (DWN) specification](https://dwn-spec.enbox.id)
 defines what a node does with a message. It does not say how a message reaches
 a node. This specification does: it defines how a client finds the servers
 that host a DID's node, and how it exchanges messages with them over HTTP and
@@ -39,8 +39,8 @@ It covers:
 ## Status of This Document
 
 DWN Transport Protocol is a _DRAFT_ specification under development by
-[Enbox](https://enbox.org). It is a companion to the
-[DWN specification](https://dwn-spec.pages.dev).
+[Enbox](https://enbox.id). It is a companion to the
+[DWN specification](https://dwn-spec.enbox.id).
 
 The specification will be updated to incorporate feedback. We encourage
 reviewers to submit
@@ -56,7 +56,7 @@ are to be interpreted as described in [[spec:RFC2119]].
 
 [[def:Decentralized Web Node, Decentralized Web Nodes, DWN, Node, Nodes]]
 ~ A personal data store and message relay, as defined in the
-[DWN specification](https://dwn-spec.pages.dev).
+[DWN specification](https://dwn-spec.enbox.id).
 
 [[def:Tenant, Tenants]]
 ~ The DID whose data a [[ref:Node]] holds. Every request names the tenant it is
@@ -171,14 +171,14 @@ data.
   record's data (DWN status `410`, returning `entry.recordsWrite`), a caller
   that needs the data ****SHOULD**** retry the read against another endpoint.
 - A sync client keeps each endpoint in agreement with its own node separately,
-  as the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev) defines.
+  as the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id) defines.
 
 ### Server-Side Forwarding and Record Delivery
 
 A server ****MAY**** pass on messages it has just accepted so that other
 servers learn of them sooner than synchronization alone would deliver them.
 Both mechanisms below are optional and best-effort; neither replaces the
-[DWN Sync Protocol](https://dwn-sync-spec.pages.dev), which is what guarantees
+[DWN Sync Protocol](https://dwn-sync-spec.enbox.id), which is what guarantees
 agreement.
 
 1. **Forwarding to the tenant's other endpoints.** After accepting a
@@ -337,7 +337,7 @@ non-retryable `4xx` (such as `403`) with `-32600`.
 **Retrying.** A client treats `-32600`, `-32602`, `-50400`, `-50401`,
 `-50403`, and `-50409` as final: repeating the request will not help. A quota
 error is the exception, since it may clear later; a sync client retries it on
-a schedule (see the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)).
+a schedule (see the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id)).
 
 ### Methods
 
@@ -368,11 +368,11 @@ Record data handling depends on the method and transport:
 - **`RecordsRead`:** For an authorized live record, a server ****MUST****
   return the first matching reply shape below (codes are DWN statuses; the
   inline threshold is defined in the
-  [DWN specification](https://dwn-spec.pages.dev)):
+  [DWN specification](https://dwn-spec.enbox.id)):
 
   | Request | Observable reply |
   |---|---|
-  | `includeReplicationSupport: true` (HTTP or WebSocket) | JSON reply with `entry` metadata and `support`, omitting `entry.encodedData` and `entry.data` (see the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)) |
+  | `includeReplicationSupport: true` (HTTP or WebSocket) | JSON reply with `entry` metadata and `support`, omitting `entry.encodedData` and `entry.data` (see the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id)) |
   | HTTP | `200` with record bytes in the HTTP response body (see [HTTP Responses](#http-responses)), or `410` if the server does not hold the bytes |
   | WebSocket (inline bytes available) | `200` JSON reply with `entry.recordsWrite` (no nested `encodedData`), `entry.initialWrite` if updated, and unpadded base64url `entry.encodedData` (no `entry.data`) |
   | WebSocket (no inline bytes) | `200` JSON reply with `entry.recordsWrite` (`entry.initialWrite` if updated), omitting `entry.encodedData` and `entry.data` (not `410`) |
@@ -413,7 +413,7 @@ Admits one message that a sync client is copying from another node. The node
 applies the same rules as for `dwn.processMessage`, but answers with a
 structured outcome that tells the client what to do next. The outcomes, and
 when a node reports each, are defined by the
-[DWN Sync Protocol](https://dwn-sync-spec.pages.dev).
+[DWN Sync Protocol](https://dwn-sync-spec.enbox.id).
 
 ```json
 {
@@ -898,7 +898,7 @@ received:
 A subscription reopened with the `cursor` of the last message the client
 handled resumes from there. A sync client does not rely on that: it reopens
 its subscriptions without a cursor and covers the gap by querying the feed
-(see the [DWN Sync Protocol](https://dwn-sync-spec.pages.dev)).
+(see the [DWN Sync Protocol](https://dwn-sync-spec.enbox.id)).
 
 A server keeps no record of a client between connections. Everything it knows
 about a subscription lives and dies with the connection.
@@ -1418,7 +1418,7 @@ server signals the rejection as follows:
     or is permitted by an explicit `anyone` `read` rule in its module
     definition (such as a permission revocation);
   - scoped `publicAudience: true` responses: follow the reader verification
-    procedure in the [DWN specification](https://dwn-spec.pages.dev#scoped-public-audience-serving).
+    procedure in the [DWN specification](https://dwn-spec.enbox.id#scoped-public-audience-serving).
 - **Registration and DID control.** Tenant registration methods
   (`proof-of-work-sha256-v0` and `provider-auth-v0`) gate hosting permission
   and deter abuse; neither proves cryptographic control of
@@ -1449,13 +1449,13 @@ Deterministic JSON test vectors for HTTP binary request framing
 
 ## References
 
-[DWN Specification](https://dwn-spec.pages.dev)
+[DWN Specification](https://dwn-spec.enbox.id)
 ~ Messages, replies, subscriptions, and progress tokens.
 
-[DWN Sync Protocol](https://dwn-sync-spec.pages.dev)
+[DWN Sync Protocol](https://dwn-sync-spec.enbox.id)
 ~ Replicated admission and its outcomes, and how a sync client uses this transport.
 
-[Enbox Connect Protocol](https://web5-connect-spec.pages.dev)
+[Enbox Connect Protocol](https://connect-spec.enbox.id)
 ~ The relay routes that a server may host under `/connect`.
 
 [JSON-RPC 2.0 Specification](https://www.jsonrpc.org/specification)
