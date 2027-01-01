@@ -22,7 +22,7 @@ Latest Draft: https://dwn-transport-spec.enbox.id
 
 ### Development
 
-This spec is built using [Spec-Up](https://github.com/nickreserved/spec-up), a tool for generating W3C-style spec documents from Markdown.
+This spec is built using [Spec-Up](https://github.com/decentralized-identity/spec-up), a tool for generating W3C-style spec documents from Markdown.
 
 ```bash
 npm install
